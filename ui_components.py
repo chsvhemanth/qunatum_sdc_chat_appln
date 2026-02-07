@@ -4,6 +4,8 @@ Handles the chat interface, role selection, and message display.
 """
 
 import streamlit as st
+import html
+import base64
 from typing import List, Tuple
 from message_handler import get_message_server, Message
 from quantum_protocol import get_protocol
@@ -35,6 +37,9 @@ def initialize_session_state():
     if "show_circuit_detail" not in st.session_state:
         st.session_state.show_circuit_detail = False
 
+    if "fast_encoding" not in st.session_state:
+        st.session_state.fast_encoding = True
+
 
 def role_selection_page():
     """
@@ -45,23 +50,35 @@ def role_selection_page():
         Selected role as string or None
     """
     st.markdown("""
-    # 🌐 Quantum Superdense Coding Chat
-    ### Welcome to Quantum Communication
-    
-    Select your role to begin quantum communication:
-    """)
+    <div class="app-header">
+        <div class="wa-header">
+            <div class="wa-name">WhatsApp-style Quantum Chat</div>
+        </div>
+        <div class="app-subtitle">Choose a role to start messaging</div>
+    </div>
+    """, unsafe_allow_html=True)
+
+    st.markdown("<div class='section-title'>Select your profile</div>", unsafe_allow_html=True)
     
     col1, col2 = st.columns(2)
     
     with col1:
-        if st.button("👩‍🔬 Play as Alice", use_container_width=True, key="alice_btn"):
+        st.markdown("<div class='card'>", unsafe_allow_html=True)
+        st.markdown("**Alice**")
+        st.caption("Chat with Alex")
+        if st.button("👩‍🔬 Continue as Alice", use_container_width=True, key="alice_btn"):
             st.session_state.current_role = "Alice"
             st.rerun()
+        st.markdown("</div>", unsafe_allow_html=True)
     
     with col2:
-        if st.button("👨‍🔬 Play as Bob", use_container_width=True, key="bob_btn"):
+        st.markdown("<div class='card'>", unsafe_allow_html=True)
+        st.markdown("**Bob**")
+        st.caption("Chat with Alice")
+        if st.button("👨‍🔬 Continue as Bob", use_container_width=True, key="bob_btn"):
             st.session_state.current_role = "Bob"
             st.rerun()
+        st.markdown("</div>", unsafe_allow_html=True)
     
     # Info about the protocol
     with st.expander("ℹ️ About Quantum Superdense Coding"):
@@ -97,33 +114,45 @@ def display_chat_interface(role: str):
     protocol = get_protocol()
     
     # Header
-    st.markdown(f"## 💬 Chat as {role}")
-    
-    # Show recipient info
     recipient = "Bob" if role == "Alice" else "Alice"
-    st.markdown(f"📝 **Sending messages to:** {recipient}")
+    contact_name = "Bob" if role == "Alice" else "Alice"
+    avatar_uri = _avatar_data_uri(contact_name, "#128c7e")
+    st.markdown("""
+    <div class="app-header">
+        <div class="wa-header">
+            <img class="wa-avatar" src="{avatar}" />
+            <div>
+                <div class="wa-name">{contact}</div>
+                <div class="wa-status">online • secure quantum chat</div>
+            </div>
+        </div>
+    </div>
+    """.format(contact=contact_name, avatar=avatar_uri), unsafe_allow_html=True)
     
     # Message composition area
-    st.markdown("### ✉️ Compose Message")
+    st.markdown("<div class='section-title'>Type a message</div>", unsafe_allow_html=True)
     
     col1, col2 = st.columns([4, 1])
     
     with col1:
+        st.markdown("<div class='card'>", unsafe_allow_html=True)
         message_text = st.text_input(
-            "Type your message:",
+            label="Message",
             key=f"message_input_{role}",
-            placeholder="Enter your quantum message..."
+            placeholder="Enter your quantum message...",
+            label_visibility="hidden"
         )
+        st.markdown("</div>", unsafe_allow_html=True)
     
     with col2:
         send_button = st.button("📤 Send", use_container_width=True, key=f"send_btn_{role}")
     
     # Process message sending
     if send_button and message_text:
-        with st.spinner("🔄 Quantum encoding in progress..."):
+        with st.spinner("⚡ Encoding and sending..."):
             try:
                 # Convert message to binary and process through superdense coding
-                bits_data = _process_message_quantum(message_text, protocol)
+                bits_data = _process_message_quantum(message_text, protocol, st.session_state.fast_encoding)
                 
                 # Send message through server
                 message_server.send_message(role, message_text, bits_data)
@@ -134,19 +163,16 @@ def display_chat_interface(role: str):
                 st.error(f"❌ Error sending message: {e}")
     
     # Message display area
-    st.markdown(f"### 📥 Messages from {recipient}")
+    st.markdown(f"<div class='section-title'>Chat with {contact_name}</div>", unsafe_allow_html=True)
     
     messages = message_server.get_messages_for(role)
     
     if messages:
         for idx, msg in enumerate(messages):
             with st.container():
-                # Message header
-                st.markdown(f"**{msg.sender}** - {msg.timestamp.strftime('%H:%M:%S')}")
-                
-                # Message content
-                st.markdown(f"> {msg.text}")
-                
+                is_me = msg.sender.lower() == role.lower()
+                _render_message_bubble(msg, is_me)
+
                 # Optional: Show quantum details
                 if msg.bits_data and st.checkbox(
                     "📊 Show quantum details",
@@ -159,38 +185,24 @@ def display_chat_interface(role: str):
     else:
         st.info(f"No messages from {recipient} yet. Wait for {recipient} to send a message!")
     
-    # Auto-refresh functionality using Streamlit's fragment
+    # Auto-refresh every 10 milliseconds (as requested)
     import time
-    
-    # Track message count to trigger auto-refresh
-    if f"msg_count_{role}" not in st.session_state:
-        st.session_state[f"msg_count_{role}"] = 0
     
     current_count = len(messages)
     
     # Show refresh controls
     col1, col2 = st.columns([3, 1])
     with col1:
-        st.caption(f"💫 Messages: {current_count} | Auto-refreshing...")
+        st.caption(f"💫 Messages: {current_count} | Auto-refreshing every 10ms...")
     with col2:
         if st.button("🔄 Refresh", key=f"refresh_{role}", use_container_width=True):
             st.rerun()
     
-    # Auto-refresh mechanism using time-based rerun
-    # Only rerun if we haven't checked recently
-    if f"last_check_{role}" not in st.session_state:
-        st.session_state[f"last_check_{role}"] = time.time()
-    
-    time_since_check = time.time() - st.session_state[f"last_check_{role}"]
-    
-    # Auto-rerun every 3 seconds
-    if time_since_check > 3:
-        st.session_state[f"last_check_{role}"] = time.time()
-        time.sleep(0.1)  # Small delay
-        st.rerun()
+    time.sleep(0.01)
+    st.rerun()
 
 
-def _process_message_quantum(message_text: str, protocol) -> List[Tuple[str, str, str]]:
+def _process_message_quantum(message_text: str, protocol, fast_mode: bool) -> List[Tuple[str, str, str]]:
     """
     Process a message through the quantum superdense coding protocol.
     
@@ -209,12 +221,55 @@ def _process_message_quantum(message_text: str, protocol) -> List[Tuple[str, str
     
     # Process each chunk through quantum protocol
     bits_data = []
-    for chunk in chunks:
+    for idx, chunk in enumerate(chunks):
         gate = get_encoding_gate(chunk)
-        measured = protocol.encode_and_decode_bits(chunk)
+        if fast_mode:
+            # Fast deterministic path (superdense coding is noiseless in simulation)
+            measured = chunk
+            if idx == 0:
+                # Update last circuit for visualization without running simulator
+                protocol.prepare_circuit(chunk)
+        else:
+            measured = protocol.encode_and_decode_bits(chunk)
         bits_data.append((chunk, gate, measured))
     
     return bits_data
+
+
+def _render_message_bubble(message: Message, is_me: bool):
+    """
+    Render a styled chat bubble for a message.
+    """
+    align = "right" if is_me else "left"
+    bubble_class = "chat-bubble me" if is_me else "chat-bubble"
+    meta = f"{message.sender} • {message.timestamp.strftime('%H:%M:%S')}"
+    safe_text = html.escape(message.text)
+    st.markdown(
+        f"""
+        <div style="text-align:{align};">
+            <div class="chat-meta">{meta}</div>
+            <div class="{bubble_class}" style="display:inline-block; max-width: 85%; text-align:left;">
+                {safe_text}
+            </div>
+        </div>
+        """,
+        unsafe_allow_html=True
+    )
+
+
+def _avatar_data_uri(name: str, color: str) -> str:
+    """
+    Generate a circular SVG avatar as a data URI.
+    """
+    initials = "".join([part[0] for part in name.split() if part]).upper()[:2]
+    svg = f"""
+    <svg xmlns='http://www.w3.org/2000/svg' width='80' height='80'>
+      <circle cx='40' cy='40' r='40' fill='{color}' />
+      <text x='50%' y='54%' text-anchor='middle' font-size='32' fill='white' font-family='Arial' dy='.1em'>{initials}</text>
+    </svg>
+    """
+    b64 = base64.b64encode(svg.encode("utf-8")).decode("utf-8")
+    return f"data:image/svg+xml;base64,{b64}"
 
 
 def _display_message_quantum_details(message: Message):
@@ -262,6 +317,7 @@ def _display_message_quantum_details(message: Message):
 def display_visualization_page():
     """
     Display the dedicated visualization page for understanding quantum mechanics.
+    Lazy loads visualization module to improve startup speed.
     """
     st.markdown("## 🔬 Quantum Mechanics Visualization")
     
@@ -276,13 +332,19 @@ def display_visualization_page():
     tabs = st.tabs(["Protocol Overview", "Circuit Visualization", "Live Testing", "Theory"])
     
     with tabs[0]:
-        from visualization import display_circuit_explanation
-        display_circuit_explanation()
+        try:
+            from visualization import display_circuit_explanation
+            display_circuit_explanation()
+        except Exception as e:
+            st.warning(f"Could not load circuit explanation: {e}")
     
     with tabs[1]:
-        from visualization import display_quantum_circuit_visualization
-        st.markdown("### Latest Circuit from Message Processing")
-        display_quantum_circuit_visualization()
+        try:
+            from visualization import display_quantum_circuit_visualization
+            st.markdown("### Latest Circuit from Message Processing")
+            display_quantum_circuit_visualization()
+        except Exception as e:
+            st.info("No circuits to visualize yet. Send a message first!")
     
     with tabs[2]:
         st.markdown("### Test Superdense Coding")
@@ -294,13 +356,14 @@ def display_visualization_page():
                 f"{x} (X)" if x == "01" else (
                     f"{x} (Z)" if x == "10" else f"{x} (XZ)"
                 )
-            )
+            ),
+            key="test_bits_radio"
         )
         
-        if st.button("🚀 Execute Quantum Circuit"):
+        if st.button("🚀 Execute Quantum Circuit", key="exec_circuit_btn"):
             protocol = get_protocol()
             
-            with st.spinner("⏳ Running quantum simulation..."):
+            with st.spinner("⚡ Running quantum simulation..."):
                 try:
                     measured = protocol.encode_and_decode_bits(test_bits)
                     
@@ -324,19 +387,23 @@ def display_visualization_page():
                     st.error(f"Error running circuit: {e}")
     
     with tabs[3]:
-        from visualization import display_encoding_decoding_process
-        
-        test_message = st.text_input(
-            "Enter a message to visualize encoding process:",
-            value="Hi"
-        )
-        
-        if test_message:
-            display_encoding_decoding_process(test_message)
+        try:
+            from visualization import display_encoding_decoding_process
             
-            # Show visual circuit generation
-            from visualization import create_circuit_for_message
-            create_circuit_for_message(test_message, show_all=True)
+            test_message = st.text_input(
+                "Enter a message to visualize encoding process:",
+                value="Hi",
+                key="test_message_input"
+            )
+        
+            if test_message:
+                display_encoding_decoding_process(test_message)
+                
+                # Show visual circuit generation
+                from visualization import create_circuit_for_message
+                create_circuit_for_message(test_message, show_all=True)
+        except Exception as e:
+            st.warning(f"Could not load encoding visualization: {e}")
 
 
 def _get_gate_name(bits: str) -> str:
@@ -351,19 +418,25 @@ def display_settings_sidebar():
     """
     with st.sidebar:
         st.markdown("### ⚙️ Settings")
+
+        st.toggle(
+            "⚡ Fast encoding (skip simulator)",
+            key="fast_encoding",
+            help="Greatly speeds up sending by using deterministic decoding. Visualization still works."
+        )
         
-        if st.button("🔄 Change Role", use_container_width=True):
+        if st.button("🔄 Change Role", use_container_width=True, key="change_role_btn"):
             st.session_state.current_role = None
             st.rerun()
         
-        if st.button("🗑️ Clear All Messages", use_container_width=True):
+        if st.button("🗑️ Clear All Messages", use_container_width=True, key="clear_messages_btn"):
             get_message_server().clear_messages()
             st.success("Messages cleared!")
             st.rerun()
         
         st.divider()
         
-        with st.expander("📚 How to Use"):
+        with st.expander("📚 How to Use", expanded=False):
             st.markdown("""
             1. **Select a role** (Alice or Bob)
             2. **Type your message** and click Send
